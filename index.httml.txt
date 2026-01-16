@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Xpert Pests Enterprise ERP</title>
+    
+    <!-- 1. Styles & Frameworks -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100;300;400;500;600;700;800;900&display=swap');
+        body { font-family: 'Inter', sans-serif; }
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #334155; border-radius: 10px; }
+        
+        /* Print Styles for Invoices */
+        @media print { 
+            .no-print { display: none !important; } 
+            body { background: white; height: auto; overflow: visible; }
+            #root { display: none; }
+            #printable-area { 
+                display: block !important; 
+                position: absolute; 
+                top: 0; 
+                left: 0; 
+                width: 100%; 
+                margin: 0; 
+                padding: 20px;
+            }
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-900">
+    <div id="root"></div>
+
+    <!-- Hidden Printable Area Placeholder -->
+    <div id="printable-area" style="display:none;"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo } = React;
+        
+        // 2. Map Lucide Icons
+        const { 
+            LayoutDashboard, Users, ClipboardList, CheckCircle2, Clock, TrendingUp, PlusCircle, 
+            Menu, X, Phone, Mail, MapPin, Bug, HardHat, UserCircle, MessageSquare, Receipt, 
+            Package, LifeBuoy, PhoneCall, Search, Bell, Calendar, DollarSign, ArrowUpRight, 
+            ArrowDownRight, MoreVertical, Filter, BarChart3, Printer, Download, CreditCard, 
+            FileText, Trash2, ChevronRight, Plus, AlertTriangle 
+        } = lucide;
+
+        // 3. Firebase Imports
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, onSnapshot, serverTimestamp, updateDoc, doc, deleteDoc, query, limit } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // 4. Main App Component
+        function App() {
+            // YOUR SPECIFIC CONFIGURATION
+            const firebaseConfig = {
+                apiKey: "AIzaSyADJ8puNCFxBvJ_V-8pA1Y9uavSdp2u5m4",
+                authDomain: "xpertpests.firebaseapp.com",
+                projectId: "xpertpests",
+                storageBucket: "xpertpests.firebasestorage.app",
+                messagingSenderId: "1015552401100",
+                appId: "1:1015552401100:web:07fc8afaa821dad812ec69",
+                measurementId: "G-Q1GCDWZ7LC"
+            };
+            const appId = 'xpert-pests-enterprise';
+
+            // State
+            const [user, setUser] = useState(null);
+            const [role, setRole] = useState('admin'); 
+            const [activeTab, setActiveTab] = useState('dashboard');
+            const [selectedInvoice, setSelectedInvoice] = useState(null);
+            const [leads, setLeads] = useState([]);
+            const [techs, setTechs] = useState([]);
+            
+            // Mock Data for specific modules
+            const [inventory] = useState([
+                { id: '1', name: 'Termidor HE', quantity: 12, unit: 'Gallons' },
+                { id: '2', name: 'Advion Ant Gel', quantity: 3, unit: 'Tubes' },
+                { id: '3', name: 'Rodent Bait Stations', quantity: 45, unit: 'Units' }
+            ]);
+            const [tickets] = useState([
+                { id: '1', subject: 'Invoicing Error', status: 'open', priority: 'high', customer: 'Alice Johnson' },
+                { id: '2', subject: 'Re-treatment Request', status: 'pending', priority: 'medium', customer: 'Bob Smith' }
+            ]);
+            
+            const [loading, setLoading] = useState(true);
+
+            // Initialize Services
+            const app = initializeApp(firebaseConfig);
+            const auth = getAuth(app);
+            const db = getFirestore(app);
+
+            // Auth Logic
+            useEffect(() => {
+                let isMounted = true;
+                const initAuth = async () => {
+                    try { await signInAnonymously(auth); } 
+                    catch (err) { console.error("Auth error:", err); if(isMounted) setLoading(false); }
+                };
+                initAuth();
+                const unsubscribe = onAuthStateChanged(auth, (u) => {
+                    if (isMounted) { setUser(u); setLoading(false); }
+                });
+                // Force load if auth is slow
+                const safetyTimer = setTimeout(() => { if (isMounted && loading) setLoading(false); }, 4000);
+                return () => { isMounted = false; unsubscribe(); clearTimeout(safetyTimer); };
+            }, []);
+
+            // Data Sync
+            useEffect(() => {
+                if (!user) return;
+                const leadsRef = collection(db, 'artifacts', appId, 'public', 'data', 'leads');
+                const techsRef = collection(db, 'artifacts', appId, 'public', 'data', 'techs');
+                
+                const unsubLeads = onSnapshot(leadsRef, (s) => setLeads(s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a,b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))));
+                const unsubTechs = onSnapshot(techsRef, (s) => setTechs(s.docs.map(d => ({ id: d.id, ...d.data() }))));
+                
+                return () => { unsubLeads(); unsubTechs(); };
+            }, [user]);
+
+            const stats = useMemo(() => {
+                const paidLeads = leads.filter(l => l.invoiceStatus === 'paid');
+                const unpaidLeads = leads.filter(l => l.invoiceStatus === 'unpaid');
+                return {
+                    revenue: paidLeads.reduce((acc, curr) => acc + (curr.totalAmount || 0), 0),
+                    ar: unpaidLeads.reduce((acc, curr) => acc + (curr.totalAmount || 0), 0),
+                    activeJobs: leads.filter(l => l.status === 'pending').length,
+                    openTickets: tickets.filter(t => t.status === 'open').length,
+                    lowStock: inventory.filter(i => i.quantity < 5).length
+                };
+            }, [leads, tickets, inventory]);
+
+            if (loading) return (
+                <div className="h-screen w-full flex flex-col items-center justify-center bg-slate-900 text-blue-400 font-mono">
+                    <Bug className="animate-bounce mb-4 w-12 h-12" />
+                    <div className="tracking-[0.2em] animate-pulse">CONNECTING TO XPERT CLOUD...</div>
+                </div>
+            );
+
+            const renderContent = () => {
+                if (role === 'tech') return <TechPortal leads={leads} techs={techs} db={db} appId={appId} />;
+                switch (activeTab) {
+                    case 'dashboard': return <DashboardView stats={stats} leads={leads} />;
+                    case 'dispatch': return <CRMView leads={leads} techs={techs} db={db} appId={appId} />;
+                    case 'finance': return <BillingView leads={leads} db={db} appId={appId} onPreview={setSelectedInvoice} />;
+                    case 'inventory': return <InventoryView inventory={inventory} />;
+                    case 'helpdesk': return <HelpdeskView tickets={tickets} />;
+                    case 'techs': return <TechManagementView techs={techs} db={db} appId={appId} />;
+                    case 'comms': return <CommsView leads={leads} />;
+                    default: return <DashboardView stats={stats} leads={leads} />;
+                }
+            };
+
+            return (
+                <div className="flex h-screen bg-slate-50 text-slate-900 overflow-hidden font-sans no-print">
+                    <aside className="bg-slate-900 text-slate-300 w-72 flex flex-col shrink-0 border-r border-slate-800 shadow-2xl z-20">
+                        <div className="p-8 border-b border-slate-800 flex items-center gap-4">
+                            <div className="bg-blue-600 p-2.5 rounded-xl shadow-lg shadow-blue-900/40"><Bug className="text-white w-6 h-6" /></div>
+                            <div>
+                                <span className="font-black text-xl tracking-tighter text-white block leading-none">XPERT ERP</span>
+                                <span className="text-[9px] font-black text-blue-500 uppercase tracking-widest mt-1 block">Enterprise Edition</span>
+                            </div>
+                        </div>
+                        <nav className="flex-1 overflow-y-auto p-4 space-y-1 custom-scrollbar">
+                            <NavGroup label="Operations">
+                                <NavItem icon={<LayoutDashboard />} label="Command Center" active={activeTab === 'dashboard'} onClick={() => setActiveTab('dashboard')} />
+                                <NavItem icon={<Users />} label="PestPac Dispatch" active={activeTab === 'dispatch'} onClick={() => setActiveTab('dispatch')} />
+                                <NavItem icon={<PhoneCall />} label="Nextiva Comms" active={activeTab === 'comms'} onClick={() => setActiveTab('comms')} />
+                            </NavGroup>
+                            <NavGroup label="Financials & Inventory">
+                                <NavItem icon={<Receipt />} label="Billing & Invoicing" active={activeTab === 'finance'} onClick={() => setActiveTab('finance')} />
+                                <NavItem icon={<Package />} label="Odoo Inventory" active={activeTab === 'inventory'} onClick={() => setActiveTab('inventory')} />
+                                <NavItem icon={<LifeBuoy />} label="Helpdesk Support" active={activeTab === 'helpdesk'} onClick={() => setActiveTab('helpdesk')} />
+                            </NavGroup>
+                            <NavGroup label="Administration">
+                                <NavItem icon={<HardHat />} label="Technician Roster" active={activeTab === 'techs'} onClick={() => setActiveTab('techs')} />
+                                <div className="mt-6 px-4 py-4 bg-slate-800/50 rounded-2xl border border-slate-700/50">
+                                    <label className="text-[10px] uppercase font-black text-slate-500 mb-2 block tracking-widest text-center">Identity Provider</label>
+                                    <select value={role} onChange={(e) => setRole(e.target.value)} className="bg-slate-900 text-xs font-bold w-full p-2.5 rounded-lg outline-none text-blue-400 border border-slate-700 cursor-pointer shadow-inner">
+                                        <option value="admin">Executive Admin</option>
+                                        <option value="tech">Field Specialist</option>
+                                    </select>
+                                </div>
+                            </NavGroup>
+                        </nav>
+                    </aside>
+                    <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
+                        <header className="h-20 bg-white border-b border-slate-200 flex items-center justify-between px-10 shrink-0 shadow-sm z-10">
+                            <div className="flex items-center gap-4 bg-slate-50 px-5 py-2.5 rounded-2xl w-[500px] border border-slate-200 focus-within:ring-4 focus-within:ring-blue-100 transition-all">
+                                <Search size={20} className="text-slate-400" />
+                                <input type="text" placeholder="Search accounts, invoices, or technician routes..." className="bg-transparent outline-none text-sm w-full font-bold text-slate-600 placeholder:text-slate-300" />
+                            </div>
+                            <div className="flex items-center gap-8">
+                                <button className="relative p-3 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-2xl transition-all"><Bell size={22} /><span className="absolute top-3 right-3 w-2.5 h-2.5 bg-red-500 rounded-full border-2 border-white"></span></button>
+                                <div className="flex items-center gap-4 pl-8 border-l border-slate-200">
+                                    <div className="text-right hidden xl:block"><div className="text-sm font-black leading-tight">Master Admin</div><div className="text-[10px] text-blue-600 font-black uppercase tracking-widest mt-0.5">Xpert Pests Global</div></div>
+                                    <div className="w-12 h-12 bg-gradient-to-br from-blue-600 to-indigo-700 text-white rounded-2xl flex items-center justify-center font-black text-lg shadow-xl shadow-blue-900/20">XP</div>
+                                </div>
+                            </div>
+                        </header>
+                        <main className="flex-1 overflow-y-auto p-10 custom-scrollbar"><div className="max-w-7xl mx-auto">{renderContent()}</div></main>
+                        {selectedInvoice && <InvoiceModal invoice={selectedInvoice} onClose={() => setSelectedInvoice(null)} />}
+                    </div>
+                </div>
+            );
+        }
+
+        // --- SUB-COMPONENTS ---
+        function NavGroup({ label, children }) { return <div className="mb-8"><div className="px-6 text-[10px] font-black uppercase tracking-[3px] text-slate-600 mb-3">{label}</div>{children}</div>; }
+        function NavItem({ icon, label, active, onClick }) { return <button onClick={onClick} className={`w-full flex items-center gap-4 px-6 py-4 rounded-2xl transition-all duration-200 ${active ? 'bg-blue-600 text-white shadow-2xl shadow-blue-900/60' : 'text-slate-500 hover:bg-slate-800/80 hover:text-slate-200'}`}>{React.cloneElement(icon, { size: 20 })}<span className="text-sm font-bold tracking-tight">{label}</span></button>; }
+        function StatCard({ icon, label, value, subtext, color }) {
+            const colors = { blue: "bg-blue-50 text-blue-600", emerald: "bg-emerald-50 text-emerald-600", orange: "bg-orange-50 text-orange-600", purple: "bg-purple-50 text-purple-600" };
+            return <div className="bg-white p-8 rounded-[32px] border border-slate-200 shadow-sm hover:shadow-xl hover:-translate-y-1 transition-all group"><div className="flex justify-between items-start mb-6"><div className={`p-4 rounded-2xl ${colors[color]} group-hover:scale-110 transition-transform duration-300`}>{icon}</div><button className="p-2 text-slate-300 hover:text-slate-600"><MoreVertical size={18} /></button></div><div className="text-slate-400 text-[10px] font-black uppercase tracking-[2px] mb-2">{label}</div><div className="text-4xl font-black text-slate-900 tracking-tighter mb-2">{value}</div><div className="text-xs font-bold text-slate-500">{subtext}</div></div>;
+        }
+
+        // --- VIEWS ---
+        function DashboardView({ stats, leads }) {
+            return (
+                <div className="space-y-12 animate-in fade-in duration-700">
+                    <div className="flex flex-col md:flex-row md:items-end justify-between gap-6"><div><h1 className="text-5xl font-black tracking-tighter text-slate-900 leading-none mb-4">Operations Dashboard</h1><p className="text-slate-500 font-bold flex items-center gap-2 uppercase text-xs tracking-[4px]"><Bug className="text-blue-600" size={14} /> Xpert Pests Enterprise Real-Time Sync</p></div></div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
+                        <StatCard icon={<DollarSign />} label="Collected Revenue" value={`$${stats.revenue.toLocaleString()}`} subtext="Total paid invoices" color="emerald" />
+                        <StatCard icon={<ArrowUpRight />} label="Accounts Receivable" value={`$${stats.ar.toLocaleString()}`} subtext="Awaiting payment" color="orange" />
+                        <StatCard icon={<Users />} label="Dispatch Load" value={stats.activeJobs} subtext="Active tickets" color="blue" />
+                        <StatCard icon={<LifeBuoy />} label="Open Tickets" value={stats.openTickets} subtext="Support requests" color="purple" />
+                    </div>
+                    <div className="bg-white p-10 rounded-[48px] border border-slate-200 shadow-sm"><h3 className="font-black text-2xl text-slate-900 tracking-tight mb-4">Revenue Trajectory</h3><div className="h-72 flex items-end gap-3 px-2">{[45, 30, 60, 85, 55, 75, 95, 100, 80, 90, 70, 85].map((h, i) => (<div key={i} className="flex-1 group relative"><div className="absolute bottom-0 w-full bg-slate-100 rounded-t-2xl hover:bg-blue-600 transition-all duration-500" style={{ height: `${h}%` }}></div></div>))}</div></div>
+                </div>
+            );
+        }
+
+        function BillingView({ leads, db, appId, onPreview }) {
+            const [filter, setFilter] = useState('all');
+            const filteredLeads = useMemo(() => filter === 'all' ? leads : leads.filter(l => l.invoiceStatus === filter), [leads, filter]);
+            const updateInvoiceStatus = async (id, status) => await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'leads', id), { invoiceStatus: status });
+            return (
+                <div className="space-y-10 animate-in fade-in duration-500">
+                    <div className="flex justify-between items-end"><div><h1 className="text-4xl font-black tracking-tighter">Billing Center</h1><p className="text-slate-500 font-bold text-xs tracking-widest uppercase">QB Bridge Active</p></div><div className="flex bg-white border border-slate-200 p-1.5 rounded-2xl">{['all', 'unpaid', 'paid'].map(f => <button key={f} onClick={() => setFilter(f)} className={`px-6 py-2 rounded-xl text-xs font-black uppercase tracking-widest transition-all ${filter === f ? 'bg-slate-900 text-white' : 'text-slate-400'}`}>{f}</button>)}</div></div>
+                    <div className="grid grid-cols-1 gap-6">
+                        {filteredLeads.map(l => (
+                            <div key={l.id} className="bg-white p-6 rounded-[32px] border border-slate-200 shadow-sm flex items-center justify-between gap-8 hover:border-blue-300 transition-all">
+                                <div className="flex items-center gap-6"><div className={`w-16 h-16 rounded-3xl flex items-center justify-center ${l.invoiceStatus === 'paid' ? 'bg-emerald-50 text-emerald-600' : 'bg-orange-50 text-orange-600'}`}><Receipt size={32} /></div><div><div className="text-[10px] text-slate-400 font-black uppercase tracking-[3px] mb-1">Invoice #XP-{l.id.slice(0,5)}</div><h3 className="text-xl font-black text-slate-900">{l.name}</h3></div></div>
+                                <div className="text-right">
+                                    <div className="text-[9px] font-black uppercase text-slate-400 tracking-widest mb-1">Amount</div><div className="text-xl font-black text-slate-900">${(l.totalAmount || 0).toLocaleString()}</div>
+                                </div>
+                                <div className="flex gap-2">
+                                    <button onClick={() => onPreview(l)} className="p-4 bg-slate-50 text-slate-500 rounded-2xl hover:bg-blue-600 hover:text-white transition-all"><Printer size={20} /></button>
+                                    {l.invoiceStatus !== 'paid' && <button onClick={() => updateInvoiceStatus(l.id, 'paid')} className="px-6 py-4 bg-emerald-600 text-white rounded-2xl text-xs font-black uppercase tracking-widest hover:bg-emerald-700 transition-all shadow-lg">Process Payment</button>}
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            );
+        }
+
+        function InvoiceModal({ invoice, onClose }) {
+            const lineItems = [{ desc: invoice.serviceType, qty: 1, rate: 150, total: 150 }, { desc: 'Emergency Dispatch Fee', qty: 1, rate: 35, total: 35 }];
+            const subtotal = lineItems.reduce((acc, curr) => acc + curr.total, 0); const tax = subtotal * 0.0825; const total = subtotal + tax;
+            
+            // Function to clone to printable area and print
+            const handlePrint = () => {
+                const printContent = document.getElementById('printable-content').innerHTML;
+                const printArea = document.getElementById('printable-area');
+                printArea.innerHTML = printContent;
+                window.print();
+                printArea.innerHTML = '';
+            };
+
+            return (
+                <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[100] flex items-center justify-center p-4 lg:p-10 animate-in fade-in duration-300">
+                    <div className="bg-white w-full max-w-4xl max-h-[90vh] rounded-[40px] shadow-2xl flex flex-col overflow-hidden animate-in zoom-in duration-300">
+                        <div className="p-8 border-b border-slate-100 flex justify-between items-center shrink-0">
+                            <div className="flex items-center gap-3"><div className="bg-blue-600 p-2 rounded-lg text-white"><Receipt size={20} /></div><h2 className="font-black text-xl tracking-tight uppercase">Invoice Preview</h2></div>
+                            <button onClick={onClose} className="p-3 bg-slate-50 rounded-full text-slate-400 hover:text-red-500 transition-colors"><X size={20} /></button>
+                        </div>
+                        <div className="flex-1 overflow-y-auto p-12">
+                            <div id="printable-content" className="bg-white p-10 border shadow-sm border-slate-100 rounded-lg">
+                                <div className="flex justify-between mb-16"><div><div className="flex items-center gap-2 font-black text-3xl mb-4 text-blue-600"><Bug size={32} /> XPERT PESTS</div><div className="text-sm font-bold text-slate-500 leading-relaxed uppercase tracking-wider">123 Pest Control Lane<br/>New York, NY 10001<br/>(800) 555-BUGZ</div></div><div className="text-right"><h1 className="text-6xl font-black text-slate-900 tracking-tighter mb-4">INVOICE</h1><div className="text-xl font-bold text-slate-900">#XP-{invoice.id.slice(0,5)}</div></div></div>
+                                <div className="grid grid-cols-2 gap-20 mb-16 border-t border-slate-100 pt-10"><div><div className="text-[10px] text-slate-400 font-black uppercase tracking-[3px] mb-4">Bill To:</div><div className="text-2xl font-black text-slate-900 mb-2">{invoice.name}</div><div className="text-sm font-bold text-slate-500">{invoice.address}</div></div><div className="text-right"><span className="text-sm font-black text-blue-600">{invoice.serviceType}</span></div></div>
+                                <table className="w-full mb-16"><thead><tr className="bg-slate-50"><th className="p-5 text-left text-[11px] font-black uppercase text-slate-500">Service</th><th className="p-5 text-right text-[11px] font-black uppercase text-slate-500">Total</th></tr></thead><tbody>{lineItems.map((item, i) => (<tr key={i}><td className="p-6 font-bold text-slate-800">{item.desc}</td><td className="p-6 text-right font-black text-slate-900">${item.total.toFixed(2)}</td></tr>))}</tbody></table>
+                                <div className="flex justify-end pt-10 border-t border-slate-200 border-dashed"><div className="w-80 space-y-4"><div className="flex justify-between text-slate-900 text-2xl font-black tracking-tighter pt-2"><span>TOTAL:</span><span className="text-blue-600">${total.toFixed(2)}</span></div></div></div>
+                            </div>
+                        </div>
+                        <div className="p-8 bg-slate-50 border-t border-slate-200 flex justify-between items-center shrink-0">
+                            <button onClick={handlePrint} className="flex items-center gap-2 px-6 py-3 bg-white border border-slate-200 rounded-2xl text-xs font-black uppercase tracking-widest shadow-sm hover:bg-slate-100 transition-all"><Printer size={18} /> Print Invoice</button>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        function CRMView({ leads, techs, db, appId }) {
+            const assignTech = async (leadId, techId) => await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'leads', leadId), { assignedTechId: techId });
+            return (
+                <div className="space-y-10 animate-in fade-in duration-500"><h1 className="text-4xl font-black tracking-tighter">PestPac Dispatch Center</h1><div className="bg-white border border-slate-200 rounded-[40px] overflow-hidden shadow-sm"><table className="w-full text-left"><thead className="bg-slate-50 border-b border-slate-100 text-[11px] font-black uppercase text-slate-500 tracking-[3px]"><tr><th className="p-8">Customer</th><th className="p-8">Status</th><th className="p-8">Tech</th></tr></thead><tbody className="divide-y divide-slate-50">{leads.map(l => (<tr key={l.id}><td className="p-8"><div
